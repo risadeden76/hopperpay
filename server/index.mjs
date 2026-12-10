@@ -14,7 +14,14 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dirname, '..', 'public');
 const PORT = Number(process.env.PORT || 3000);
 
-export const TOKENS = {
+// Token table, branched by environment (H3): the devnet and mainnet mints
+// differ, and a cutover that kept the devnet USDC mint on mainnet would send
+// real money to a devnet mint. mh.envName comes from MULTIHOPPER_ENV.
+const TOKENS = mh.envName === 'mainnet' ? {
+  SOL: { symbol: 'SOL', mint: null, decimals: 9, label: 'SOL', devnetOnly: false },
+  USDC: { symbol: 'USDC', mint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', decimals: 6, label: 'USDC', devnetOnly: false },
+  USDT: { symbol: 'USDT', mint: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYb', decimals: 6, label: 'USDT', devnetOnly: false },
+} : {
   SOL: { symbol: 'SOL', mint: null, decimals: 9, label: 'SOL (devnet)', devnetOnly: false },
   USDC: { symbol: 'USDC', mint: '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDnc', decimals: 6, label: 'USDC devnet (Circle devnet mint)', devnetOnly: true },
   // USDT has no reliable devnet mint; mainnet-only. Listed here so the UI is honest about it.
@@ -25,7 +32,15 @@ const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
 
 function send(res, status, obj) {
   const body = typeof obj === 'string' ? obj : JSON.stringify(obj);
-  res.writeHead(status, { 'content-type': typeof obj === 'string' ? 'text/plain' : 'application/json' });
+  // CORS: the GitHub Pages frontend calls this API cross-origin. The API
+  // exposes no secrets (the MultiHopper key stays server-side) and no private
+  // data, so cross-origin API access is allowed.
+  res.writeHead(status, {
+    'content-type': typeof obj === 'string' ? 'text/plain' : 'application/json',
+    'access-control-allow-origin': '*',
+    'access-control-allow-methods': 'GET, POST, OPTIONS',
+    'access-control-allow-headers': 'content-type',
+  });
   res.end(body);
 }
 
@@ -43,21 +58,51 @@ function toBaseUnits(amountStr, decimals) {
 
 async function readBody(req) {
   const chunks = [];
-  for await (const c of req) chunks.push(c);
+  let size = 0;
+  for await (const c of req) {
+    size += c.length;
+    // B-4: cap request bodies so a huge JSON payload can't exhaust memory.
+    if (size > 1_000_000) throw Object.assign(new Error('Request body too large (max 1 MB)'), { status: 413 });
+    chunks.push(c);
+  }
   const text = Buffer.concat(chunks).toString('utf8');
   if (!text) return {};
   try { return JSON.parse(text); } catch { throw Object.assign(new Error('Invalid JSON body'), { status: 400 }); }
 }
 
 // Public view of a link: never includes API keys (there are none stored on links).
-function publicLink(l) {
-  return { ...l };
+// M10: the list view strips payer wallets (enumeration risk); the single-link
+// and status endpoints keep them — the payer needs their own refund address.
+function publicLink(l, stripPayer = false) {
+  if (!stripPayer) return { ...l };
+  return { ...l, payments: l.payments.map(({ payerWallet, ...rest }) => rest) };
+}
+
+// M10: simple in-memory rate limit for link creation (demo-grade; a real
+// deployment needs auth + a persistent limiter). 10/min per IP.
+const createHits = new Map();
+function rateLimited(ip) {
+  const now = Date.now();
+  const hits = (createHits.get(ip) || []).filter((t) => now - t < 60_000);
+  hits.push(now);
+  createHits.set(ip, hits);
+  return hits.length > 10;
 }
 
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
     const p = url.pathname;
+
+    // Preflight for cross-origin API calls (GitHub Pages frontend).
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, {
+        'access-control-allow-origin': '*',
+        'access-control-allow-methods': 'GET, POST, OPTIONS',
+        'access-control-allow-headers': 'content-type',
+      });
+      return res.end();
+    }
 
     // ---- static frontend ----
     if (req.method === 'GET' && !p.startsWith('/api/')) {
@@ -68,7 +113,10 @@ const server = http.createServer(async (req, res) => {
         return send(res, 404, 'not found');
       }
       res.writeHead(200, { 'content-type': MIME[path.extname(full)] || 'application/octet-stream' });
-      return fs.createReadStream(full).pipe(res);
+      const stream = fs.createReadStream(full);
+      // L-9: a file vanishing between stat and stream start must not crash the server.
+      stream.on('error', () => res.destroy());
+      return stream.pipe(res);
     }
 
     // ---- API ----
@@ -79,34 +127,50 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, {
         env: mh.envName,
         feeBps: 50,
-        feeNote: 'MultiHopper charges 0.5% of the delivered amount, on top of the amount. Hop fee $0 under $50.',
-        explorer: 'https://explorer.solana.com/?cluster=devnet',
+        feeNote: 'MultiHopper charges 0.5% of the delivered amount, plus a screening fee ($0.04/screen) and network fees. The exact total is shown at pay time — the amount you send covers everything.',
+        explorer: 'https://explorer.solana.com',
         tokens: Object.entries(TOKENS).map(([k, t]) => ({ id: k, symbol: t.symbol, decimals: t.decimals, label: t.label, unavailable: !!t.unavailable })),
         apiKeyConfigured: mh.keyConfigured(),
       });
     }
     if (req.method === 'GET' && p === '/api/links') {
-      return send(res, 200, { links: store.listLinks().map(publicLink) });
+      return send(res, 200, { links: store.listLinks().map((l) => publicLink(l, true)) });
     }
-    if (req.method === 'GET' && p.startsWith('/api/links/') && !p.endsWith('/status')) {
+    if (req.method === 'GET' && /^\/api\/links\/[^/]+$/.test(p)) {
       const link = store.getLink(p.split('/')[3]);
       if (!link) return send(res, 404, { error: 'link not found' });
       return send(res, 200, { link: publicLink(link) });
     }
 
     if (req.method === 'POST' && p === '/api/links') {
+      // M10: rate-limit link creation per IP.
+      const ip = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.socket.remoteAddress || 'unknown';
+      if (rateLimited(ip)) return send(res, 429, { error: 'Too many links created — try again in a minute' });
       const b = await readBody(req);
       const token = TOKENS[b.token];
       if (!token || token.unavailable) return send(res, 400, { error: 'Unsupported token for this environment' });
       if (!isValidAddress(b.sellerWallet)) return send(res, 400, { error: 'sellerWallet is not a valid Solana address' });
       const amountRaw = toBaseUnits(String(b.amount ?? ''), token.decimals);
       if (!amountRaw) return send(res, 400, { error: 'amount must be a positive number within token decimals' });
-      const hopCount = Number(b.hopCount ?? 3);
-      if (!Number.isInteger(hopCount) || hopCount < 1 || hopCount > 10) return send(res, 400, { error: 'hopCount must be 1–10' });
-      const arrivalMinutes = Number(b.arrivalMinutes ?? 10);
-      if (!Number.isFinite(arrivalMinutes) || arrivalMinutes < 1 || arrivalMinutes > 43200) return send(res, 400, { error: 'arrivalMinutes must be 1–43200' });
+      // B-5: sanity cap — a link for an absurd amount only fails later at MultiHopper.
+      if (BigInt(amountRaw) > 10n ** 15n) return send(res, 400, { error: 'amount too large' });
+      // L-8: form values arrive as strings; booleans must not pass as 1/0.
+      const toInt = (v, def) => {
+        if (v === undefined || v === null || v === '') return def;
+        if (typeof v === 'boolean') return null;
+        if (typeof v === 'number') return Number.isInteger(v) ? v : null;
+        if (typeof v === 'string' && /^-?\d+$/.test(v.trim())) return Number(v.trim());
+        return null;
+      };
+      const hopCount = toInt(b.hopCount, 3);
+      if (hopCount === null || hopCount < 1 || hopCount > 10) return send(res, 400, { error: 'hopCount must be 1–10' });
+      const arrivalMinutes = toInt(b.arrivalMinutes, 10);
+      if (arrivalMinutes === null || arrivalMinutes < 1 || arrivalMinutes > 43200) return send(res, 400, { error: 'arrivalMinutes must be 1–43200' });
+      // L-4: 8-hex-char ids can collide; loop until unique.
+      let id = randomUUID().slice(0, 8);
+      while (store.getLink(id)) id = randomUUID().slice(0, 8);
       const link = {
-        id: randomUUID().slice(0, 8),
+        id,
         label: String(b.label || '').slice(0, 120),
         sellerWallet: b.sellerWallet,
         token: b.token,
@@ -130,9 +194,34 @@ const server = http.createServer(async (req, res) => {
       if (!link) return send(res, 404, { error: 'link not found' });
       const b = await readBody(req);
       if (!isValidAddress(b.payerWallet)) return send(res, 400, { error: 'payerWallet is not a valid Solana address' });
-      // Reuse an existing awaiting_payment transfer instead of creating a duplicate.
-      const open = link.payments.find((x) => x.status === 'awaiting_payment' || x.status === 'preparing');
-      if (open) return send(res, 200, { payment: open, reused: true });
+      // H-1/M-4: reuse an open transfer ONLY for the same payer and only while
+      // its payment window is still open. v2 binds payer/refundAddress, so
+      // re-serving another wallet's transfer would refund payer_mismatch, and
+      // re-serving an expired window would refund payment_window_closed.
+      // Refresh the stored status first — never trust a stale one.
+      const TERMINAL = ['delivered', 'refunded', 'failed', 'payment_window_closed', 'completed'];
+      const open = link.payments.find((x) => !TERMINAL.includes(x.status));
+      if (open) {
+        try {
+          const t = await mh.getV2Transfer(open.transferId);
+          open.status = t.status;
+          open.progress = t.progress || null;
+          open.refundReason = t.refundReason || null;
+          if (t.payment) open.payment = t.payment;
+          if (t.fees) open.fees = t.fees;
+          store.saveLink(link);
+        } catch { /* keep last known status; the checks below still apply */ }
+        const stillOpen = !TERMINAL.includes(open.status);
+        const payBy = open.payment && open.payment.payBy ? new Date(open.payment.payBy) : null;
+        const windowOpen = payBy && payBy.getTime() > Date.now();
+        if (stillOpen && windowOpen && open.payerWallet === b.payerWallet) {
+          return send(res, 200, { payment: open, reused: true });
+        }
+        if (stillOpen && windowOpen) {
+          return send(res, 409, { error: 'This link already has an open payment for a different wallet. Pay from the wallet that started it, or ask the seller for a fresh link.' });
+        }
+        // Expired or terminal: fall through and create a fresh transfer.
+      }
       const arrivalTime = new Date(Date.now() + link.arrivalMinutes * 60_000).toISOString();
       const body = {
         refundAddress: b.payerWallet,
@@ -141,7 +230,8 @@ const server = http.createServer(async (req, res) => {
         destination: link.sellerWallet,
         hopCount: link.hopCount,
         arrivalTime,
-        referenceId: `hopperpay-${link.id}`,
+        // L-5: referenceId must identify this payment, not just the link.
+        referenceId: `hopperpay-${link.id}-${link.payments.length + 1}`,
       };
       if (link.tokenMint) body.tokenMint = link.tokenMint;
       const t = await mh.createV2Transfer(body);
@@ -155,6 +245,8 @@ const server = http.createServer(async (req, res) => {
         deadline: t.deadline,
         payment: t.payment || null,
         screening: t.screening || null,
+        // M-6: keep the fee breakdown so the UI can show it (was discarded).
+        fees: t.fees || null,
         payerWallet: b.payerWallet,
       };
       link.payments.push(payment);
@@ -175,6 +267,7 @@ const server = http.createServer(async (req, res) => {
         last.progress = t.progress || null;
         last.refundReason = t.refundReason || null;
         if (t.payment) last.payment = t.payment;
+        if (t.fees) last.fees = t.fees;
         store.saveLink(link);
       } catch (e) {
         // Keep last known status; surface the error so the UI is honest.
@@ -185,6 +278,8 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && p.startsWith('/api/transfers/')) {
       const tid = p.split('/')[3];
+      // L-3: transfer IDs are 64 hex chars; reject anything else before proxying.
+      if (!/^[0-9a-f]{64}$/i.test(tid || '')) return send(res, 400, { error: 'invalid transfer id' });
       const t = await mh.getV2Transfer(tid);
       return send(res, 200, { transfer: t });
     }
@@ -194,7 +289,8 @@ const server = http.createServer(async (req, res) => {
     if (e.code === 'NO_API_KEY') return send(res, 503, { error: e.message });
     if (e.status) return send(res, e.status, { error: e.message, code: e.code });
     console.error(e);
-    return send(res, 500, { error: 'internal error: ' + e.message });
+    // L-2: never leak internals (fs/TypeError text) to clients.
+    return send(res, 500, { error: 'internal error' });
   }
 });
 

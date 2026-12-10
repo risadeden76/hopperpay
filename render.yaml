@@ -1,0 +1,24 @@
+# HopperPay — Render Blueprint (free tier)
+# Deploy: connect this repo in the Render dashboard (or `render blueprint`).
+# The server serves the frontend + API from one Node process and reads PORT
+# from the environment (Render sets it automatically).
+# NOTE: Render free web services spin down after ~15 min of inactivity and
+# take ~30-60 s to wake on the next request. That is fine for the demo and
+# for the challenge submission (the URL stays live).
+services:
+  - type: web
+    name: hopperpay
+    env: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: MULTIHOPPER_ENV
+        value: devnet
+      - key: MULTIHOPPER_BASE
+        value: https://devnet.multihopper.com
+      # Set MULTIHOPPER_API_KEY in the Render dashboard (secret). NEVER commit
+      # any API key. Use the mh_test_ key for devnet; mh_live_ only for the
+      # production deployment after the mainnet checklist is complete.
+      - key: MULTIHOPPER_API_KEY
+        sync: false

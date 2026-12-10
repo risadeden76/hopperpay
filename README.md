@@ -10,8 +10,8 @@ Built for the [MultiHopper Build & Route Challenge](https://business.multihopper
 
 - **v2 flow (preferred):** `POST /api/v2/solana/transfers` → payer sends one plain transfer to `payment.address` for exactly `payment.amount` → poll `GET /api/v2/solana/transfers/{transferId}` until `delivered`. Nothing to sign, no program calls from the app.
 - The MultiHopper transfer is created **lazily at pay time**, because v2 needs the payer's wallet up front (`payer` + `refundAddress`): if anything fails, funds return automatically to the payer.
-- Fee: **0.5%** of the delivered amount, charged on top, split 50/50 integrator/platform. Hop fee is $0 under $50 delivered.
-- Single-recipient links in v1. Multi-Send batch payouts (`destinations`, up to 255 on v2) are a documented future feature, not built yet.
+- Fee: **0.5%** of the delivered amount, charged on top, split 50/50 integrator/platform — plus a screening fee (~$0.04/screen, 4 screens observed on devnet) and network fees. The payer sends one exact total (`payment.amount`) that already includes all of it; the UI shows the itemised breakdown.
+- Single-recipient links (v2). Multi-Send batch payouts (`destinations`, up to 255 on v2) are a documented future feature, not built yet.
 
 ## Tokens
 
@@ -39,14 +39,17 @@ Without a key the server still runs: link creation works, but payment creation r
 ## E2E test (devnet, test money only)
 
 ```bash
-npm run e2e   # airdrops devnet SOL to a throwaway wallet, creates a link,
-              # pays it, polls to `delivered`, writes build/test-evidence.md
+npm run e2e   # uses a pre-funded throwaway devnet wallet (the public RPC faucet
+              # is closed — HTTP 410 — so the script tolerates an existing
+              # funded wallet instead of airdropping), creates a link, pays it,
+              # polls to `delivered`, writes build/test-evidence.md
 ```
 
 ## Deploy
 
-- **Live demo (frontend):** https://risadeden76.github.io/hopperpay/ — GitHub Pages serves the UI. It is frontend-only: the page shows a clear "API key NOT configured / server unreachable" state until it is pointed at a running backend. The full app (frontend + API on one process) runs locally and on any Node host.
-- **Full app:** the server serves the frontend and the API from one process, so any Node host works. A `cloudflared` tunnel and `localtunnel` were both tried from this VM and both failed (egress proxy blocks tunnel handshakes: cloudflared TLS error, localtunnel silent hang, SSH-based tunnels blocked at the proxy). A stable host (Vercel/Render/Railway/Fly) needs only `MULTIHOPPER_API_KEY` + `PORT` env vars — no account was created for this; that step needs the owner. See [MAINNET.md](MAINNET.md).
+- **Live demo (full app):** https://hopperpay-production.up.railway.app/ — Railway Trial (free $5 credit, no card), deployed 11 Dec 2026. The server serves the frontend and the API from one process. Trial credit is usage-based — the service stops when it runs out.
+- **Live frontend (static mirror):** https://risadeden76.github.io/hopperpay/ — GitHub Pages serves the UI and points at the Railway backend via `public/config.js` (`window.HOPPERPAY_API_BASE`); the server allows cross-origin API calls (CORS).
+- **Full app:** the server serves the frontend and the API from one process, so any Node host works. A `cloudflared` tunnel and `localtunnel` were both tried from this VM and both failed (egress proxy blocks tunnel handshakes: cloudflared TLS error, localtunnel silent hang, SSH-based tunnels blocked at the proxy). Render was abandoned — its free tier demanded a card ($1 auth) at deploy time. A stable host needs only `MULTIHOPPER_API_KEY` + `PORT` env vars. See [MAINNET.md](MAINNET.md).
 
 ## Project layout
 

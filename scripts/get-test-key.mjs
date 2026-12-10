@@ -60,4 +60,5 @@ const key = created?.key;
 if (!key || !key.startsWith('mh_test_')) throw new Error('createApiKey unexpected: ' + JSON.stringify(created).slice(0, 300));
 fs.writeFileSync(KEY_FILE, key, { mode: 0o600 });
 console.log('SUCCESS: mh_test_ key created, saved (mode 600) at:', KEY_FILE);
-console.log('Key prefix:', key.slice(0, 12) + '...');
+// L10: print only the key-type prefix — no key characters at all.
+console.log('Key prefix: mh_test_... (full value never printed)');

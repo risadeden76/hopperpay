@@ -39,7 +39,7 @@
           <input name="arrivalMinutes" type="number" min="1" max="43200" value="10" required>
         </label>
       </div>
-      <p class="hint">Fee: 0.5% of the delivered amount, paid by the payer on top of the amount. Hop fee $0 under $50. Devnet SOL is free from the faucet; devnet USDC is test money with no value.</p>
+      <p class="hint">Fee: 0.5% of the delivered amount, plus a screening fee ($0.04/screen) and network fees, paid by the payer on top of the amount. The exact total is shown before you pay. Devnet SOL is free from the faucet; devnet USDC is test money with no value.</p>
       <button type="submit">Create payment link</button>
       <p id="createMsg" class="msg"></p>
     </form>
@@ -77,6 +77,7 @@
 <footer>
   <p>HopperPay v0.1 — Solana devnet only. Test transfers only; nothing here is real money. MultiHopper fee 0.5%. <a href="https://github.com/risadeden76/hopperpay" target="_blank" rel="noopener">Source on GitHub</a>.</p>
 </footer>
+<script src="config.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
