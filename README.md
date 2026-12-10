@@ -45,7 +45,8 @@ npm run e2e   # airdrops devnet SOL to a throwaway wallet, creates a link,
 
 ## Deploy
 
-The server serves the frontend and the API from one process, so any Node host works. A `cloudflared` tunnel to the VM is the current interim live URL (see repo notes); a stable host (Vercel/Render/Railway) needs only `MULTIHOPPER_API_KEY` + `PORT` env vars. See [MAINNET.md](MAINNET.md).
+- **Live demo (frontend):** https://risadeden76.github.io/hopperpay/ — GitHub Pages serves the UI. It is frontend-only: the page shows a clear "API key NOT configured / server unreachable" state until it is pointed at a running backend. The full app (frontend + API on one process) runs locally and on any Node host.
+- **Full app:** the server serves the frontend and the API from one process, so any Node host works. A `cloudflared` tunnel and `localtunnel` were both tried from this VM and both failed (egress proxy blocks tunnel handshakes: cloudflared TLS error, localtunnel silent hang, SSH-based tunnels blocked at the proxy). A stable host (Vercel/Render/Railway/Fly) needs only `MULTIHOPPER_API_KEY` + `PORT` env vars — no account was created for this; that step needs the owner. See [MAINNET.md](MAINNET.md).
 
 ## Project layout
 
