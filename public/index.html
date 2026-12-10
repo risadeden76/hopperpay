@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HopperPay — stablecoin payment links, routed multi-hop</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header>
+  <h1>🛵 HopperPay</h1>
+  <p class="sub">Stablecoin payment links, routed multi-hop through <a href="https://dev-docs.multihopper.com/" target="_blank" rel="noopener">MultiHopper</a> on Solana devnet.</p>
+  <p id="envBadge" class="badge">checking environment…</p>
+</header>
+<main>
+  <section id="view-home">
+    <h2>Create a payment link</h2>
+    <p class="hint">You are the seller. Share the link; the payer sends <strong>one plain payment</strong> and MultiHopper routes it to your wallet in several hops. You never hold payer funds and HopperPay never holds anyone's funds.</p>
+    <form id="createForm">
+      <label>Your Solana wallet (seller, receives the payment)
+        <input name="sellerWallet" required minlength="32" maxlength="44" placeholder="e.g. 7xKX…">
+      </label>
+      <label>Label / invoice reference (optional)
+        <input name="label" maxlength="120" placeholder="e.g. Invoice #42 — design work">
+      </label>
+      <div class="row">
+        <label>Token
+          <select name="token" id="tokenSelect"></select>
+        </label>
+        <label>Amount
+          <input name="amount" required inputmode="decimal" placeholder="e.g. 10.5">
+        </label>
+      </div>
+      <div class="row">
+        <label>Hops (1–10)
+          <input name="hopCount" type="number" min="1" max="10" value="3" required>
+        </label>
+        <label>Deliver within (minutes)
+          <input name="arrivalMinutes" type="number" min="1" max="43200" value="10" required>
+        </label>
+      </div>
+      <p class="hint">Fee: 0.5% of the delivered amount, paid by the payer on top of the amount. Hop fee $0 under $50. Devnet SOL is free from the faucet; devnet USDC is test money with no value.</p>
+      <button type="submit">Create payment link</button>
+      <p id="createMsg" class="msg"></p>
+    </form>
+
+    <h2>Payment links</h2>
+    <div id="linksList"><p class="hint">Loading…</p></div>
+  </section>
+
+  <section id="view-pay" hidden>
+    <p><a href="#/">← All links</a></p>
+    <h2 id="payTitle">Pay</h2>
+    <div id="payDetails"></div>
+    <div id="payStep1">
+      <h3>Step 1 — your wallet</h3>
+      <p class="hint">Enter the Solana wallet you will pay <strong>from</strong>. It is used as the payer and as the refund address: if the payment fails or the window closes, everything goes back to this wallet.</p>
+      <form id="payForm">
+        <label>Your wallet (payer)
+          <input name="payerWallet" required minlength="32" maxlength="44" placeholder="Your Solana address">
+        </label>
+        <button type="submit">Get payment instructions</button>
+        <p id="payMsg" class="msg"></p>
+      </form>
+    </div>
+    <div id="payStep2" hidden>
+      <h3>Step 2 — send one plain payment</h3>
+      <div id="payInstructions"></div>
+      <h3>Step 3 — delivery status</h3>
+      <div id="payStatus"></div>
+      <p class="hint">Status refreshes automatically. Leave this page open — the receipt below is the proof of delivery.</p>
+    </div>
+  </section>
+
+  <section id="view-receipt" hidden></section>
+</main>
+<footer>
+  <p>HopperPay v0.1 — Solana devnet only. Test transfers only; nothing here is real money. MultiHopper fee 0.5%. <a href="https://github.com/risadeden76/hopperpay" target="_blank" rel="noopener">Source on GitHub</a>.</p>
+</footer>
+<script src="/app.js"></script>
+</body>
+</html>
