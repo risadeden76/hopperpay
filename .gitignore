@@ -1,0 +1,6 @@
+# HopperPay — server + frontend + test scripts (no secrets in this repo)
+node_modules/
+.secrets/
+data/
+*.log
+.env
