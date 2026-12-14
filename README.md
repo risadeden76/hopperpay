@@ -6,19 +6,20 @@ A seller creates a payment link (amount, token, their Solana wallet, hop count, 
 
 Built for the [MultiHopper Build & Route Challenge](https://business.multihopper.com/build-and-route/) (Superteam Earn).
 
-**Pivot (14 Dec 2026): price in rupiah, get paid in crypto.** Merchants price a payment link in their own currency (IDR or USD); the customer pays the converted amount in SOL/USDC. The conversion rate is live CoinGecko data, quoted server-side with a 2-minute expiry, so a seller in Jakarta can invoice "Rp150.000" without doing crypto math and the payer sees exactly what token amount that is. Pricing directly in token still works.
+**Pivot (14 Dec 2026): price in rupiah, get paid in crypto.** Merchants price a payment link in their own currency — IDR, USD, MYR, SGD, PHP, THB or EUR; the customer pays the converted amount in SOL/USDC. The conversion rate is live CoinGecko data, quoted server-side with a 2-minute expiry, so a seller in Jakarta can invoice "Rp150.000" without doing crypto math and the payer sees exactly what token amount that is. Pricing directly in token still works. The home page shows a live CoinGecko price ticker (SOL/USDC in IDR with 24h change), the quote box shows the token's 24h change and a 24h price sparkline, every payment link has a scan-to-pay QR code, and the pay view offers a Solana Pay QR / "Open in wallet app" deep link with the exact total prefilled.
 
 ## How CoinGecko API is used
 
 CoinGecko data is core to the product, not decoration: it is what lets a merchant price in rupiah while being paid in crypto.
 
-- **Endpoint:** `GET /api/quote?amount=150000&currency=idr&token=SOL` on this server calls CoinGecko `GET https://api.coingecko.com/api/v3/simple/price?ids=solana&vs_currencies=idr&include_last_updated_at=true` (coin ids: `solana`, `usd-coin`, `tether`; currencies: `idr`, `usd`).
+- **Endpoints:** `GET /api/quote?amount=150000&currency=idr&token=SOL` on this server calls CoinGecko `GET https://api.coingecko.com/api/v3/simple/price?ids=solana&vs_currencies=idr&include_24hr_change=true&include_last_updated_at=true` (coin ids: `solana`, `usd-coin`, `tether`; currencies: `idr`, `usd`, `myr`, `sgd`, `php`, `thb`, `eur`). `GET /api/prices?currency=idr` feeds the home price ticker (rates + 24h change for SOL/USDC/USDT). `GET /api/market?token=SOL&currency=idr` calls CoinGecko `GET /coins/solana/market_chart?vs_currency=idr&days=1` for the 24h sparkline in the quote box (downsampled to ≤48 points, cached ~5 min, hidden on any error — never fabricated points). All three are on the free Demo plan.
 - **Server-side only:** the key is read from `COINGECKO_API_KEY` and sent as the `x-cg-demo-api-key` header. It never reaches the browser.
 - **Caching & expiry:** each coin/currency rate is cached ~60s server-side; every quote carries `quotedAt` and a 2-minute `expiresAt`. The UI shows the converted amount, the rate (`1 SOL = … IDR`), and a live expiry countdown before the seller creates the link.
 - **Conversion:** token amount = fiat amount / rate, rounded **up** at 6 decimal places so the seller is never underpaid by rounding.
 - **No fabricated rates:** if the key is missing or CoinGecko fails, `/api/quote` returns a clear error and the UI shows no rate. `COINGECKO_MOCK=1` exists for local tests only, uses obviously round fake rates, and every response/UI surface is labelled MOCK.
 - **Link creation re-quotes server-side:** the client's displayed quote is never trusted. `POST /api/links` with `priceAmount` + `priceCurrency` fetches a fresh CoinGecko quote, uses its converted amount, stores the pricing snapshot (fiat amount, rate, quote time) on the link, and rejects with 409 if the rate moved >0.5% from what the seller saw.
-- **Attribution:** "Data by CoinGecko" (linked to coingecko.com) is shown wherever a rate appears — quote box, payment-link cards, pay view, and footer.
+- **Attribution:** "Data by CoinGecko" (linked to coingecko.com) is shown wherever a rate appears — price ticker, quote box, payment-link cards, pay view, and footer.
+- **Local amount formats:** merchant input like `150.000` or `150.000,50` is parsed as Indonesian thousand separators, not decimals — `Number("150.000")` would silently misprice a link 1000x.
 
 ## How Solana is used
 
@@ -77,7 +78,7 @@ npm run e2e   # uses a pre-funded throwaway devnet wallet (the public RPC faucet
 ## Deploy
 
 - **Live demo (full app):** https://hopperpay-production.up.railway.app/ — Railway Trial (free $5 credit, no card), deployed 11 Dec 2026. The server serves the frontend and the API from one process. Trial credit is usage-based — the service stops when it runs out.
-- **Live frontend (static mirror):** https://risadeden76.github.io/hopperpay/ — GitHub Pages serves the UI and points at the Railway backend via `public/config.js` (`window.HOPPERPAY_API_BASE`); the server allows cross-origin API calls (CORS).
+- **Live frontend (static mirror):** https://risadeden76.github.io/hopperpay/ — GitHub Pages serves the UI from `docs/` and points at the Railway backend via `docs/config.js` (`window.HOPPERPAY_API_BASE`); the server allows cross-origin API calls (CORS).
 - **Full app:** the server serves the frontend and the API from one process, so any Node host works. A `cloudflared` tunnel and `localtunnel` were both tried from this VM and both failed (egress proxy blocks tunnel handshakes: cloudflared TLS error, localtunnel silent hang, SSH-based tunnels blocked at the proxy). Render was abandoned — its free tier demanded a card ($1 auth) at deploy time. A stable host needs only `MULTIHOPPER_API_KEY` + `PORT` env vars. See [MAINNET.md](MAINNET.md).
 
 ## Project layout

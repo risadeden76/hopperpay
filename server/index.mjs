@@ -7,6 +7,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { PublicKey } from '@solana/web3.js';
+import QRCode from 'qrcode';
 import * as mh from './multihopper.mjs';
 import * as store from './store.mjs';
 import * as cg from './coingecko.mjs';
@@ -148,6 +149,38 @@ const server = http.createServer(async (req, res) => {
       });
       return send(res, 200, { quote });
     }
+    // Live price board (home ticker): SOL/USDC/USDT in one fiat currency,
+    // with 24h change. Same server-side CoinGecko path + cache as quotes.
+    if (req.method === 'GET' && p === '/api/prices') {
+      const board = await cg.getPrices({ currency: url.searchParams.get('currency') || 'idr' });
+      return send(res, 200, board);
+    }
+    // 24h sparkline data (CoinGecko market_chart, cached ~5 min). Failure
+    // returns an error and the UI hides the sparkline — never fake points.
+    if (req.method === 'GET' && p === '/api/market') {
+      const market = await cg.getMarket({
+        token: url.searchParams.get('token'),
+        currency: url.searchParams.get('currency'),
+      });
+      return send(res, 200, { market });
+    }
+    // QR code (SVG) for a payment link share URL or a Solana Pay URL.
+    // Input is strictly allowlisted so this cannot become an open QR proxy.
+    if (req.method === 'GET' && p === '/api/qr') {
+      const text = url.searchParams.get('text') || '';
+      const solanaPay = /^solana:[1-9A-HJ-NP-Za-km-z]{32,44}(\?[^\s]*)?$/.test(text);
+      const payPage = /^https:\/\/[^\s]+\/#\/pay\/[0-9a-f]{8}$/.test(text);
+      if (text.length > 512 || (!solanaPay && !payPage)) {
+        return send(res, 400, { error: 'text must be a Solana Pay URL or a HopperPay pay-page URL' });
+      }
+      const svg = await QRCode.toString(text, { type: 'svg', margin: 1, width: 220 });
+      res.writeHead(200, {
+        'content-type': 'image/svg+xml',
+        'cache-control': 'public, max-age=3600',
+        'access-control-allow-origin': '*',
+      });
+      return res.end(svg);
+    }
     if (req.method === 'GET' && p === '/api/links') {
       return send(res, 200, { links: store.listLinks().map((l) => publicLink(l, true)) });
     }
@@ -181,7 +214,7 @@ const server = http.createServer(async (req, res) => {
         tokenAmount = quote.tokenAmount;
         pricing = {
           fiatAmount: quote.fiatAmount, currency: quote.currency,
-          rate: quote.rate, rateLabel: quote.rateLabel,
+          rate: quote.rate, rateLabel: quote.rateLabel, change24h: quote.change24h,
           quotedAt: quote.quotedAt, expiresAt: quote.expiresAt,
           mock: quote.mock, source: quote.source, attribution: quote.attribution,
         };

@@ -28,6 +28,37 @@ function copyBtn(text) {
   return `<button type="button" class="copybtn" data-copy="${esc(text)}">Copy</button>`;
 }
 
+// Mirror of the server's parseFiatAmount: Indonesian sellers type "150.000"
+// (thousands separator) — Number() would read that as 150 and misprice the
+// link 1000x. Keep the two implementations in sync.
+function parseFiatAmount(value, currency = '') {
+  let s = String(value ?? '').trim().replace(/[\s_]/g, '');
+  if (!s || !/^-?[\d.,]+$/.test(s)) return NaN;
+  const zeroDecimal = ['idr', 'php', 'thb'].includes(String(currency).toLowerCase());
+  const lastDot = s.lastIndexOf('.');
+  const lastComma = s.lastIndexOf(',');
+  if (lastDot >= 0 && lastComma >= 0) {
+    const dec = lastDot > lastComma ? '.' : ',';
+    const grp = dec === '.' ? ',' : '.';
+    s = s.split(grp).join('').replace(dec, '.');
+  } else if (lastComma >= 0) {
+    const tail = s.length - lastComma - 1;
+    s = (zeroDecimal && tail === 3) || s.indexOf(',') !== lastComma
+      ? s.split(',').join('') : s.replace(',', '.');
+  } else if (lastDot >= 0) {
+    const tail = s.length - lastDot - 1;
+    if ((zeroDecimal && tail === 3) || s.indexOf('.') !== lastDot) s = s.split('.').join('');
+  }
+  return Number(s);
+}
+
+// 24h change chip from CoinGecko (green up / red down); hidden when absent.
+function changeChip(change24h) {
+  if (typeof change24h !== 'number' || !Number.isFinite(change24h)) return '';
+  const up = change24h >= 0;
+  return ` <span class="change ${up ? 'up' : 'down'}">${up ? '▲' : '▼'} ${Math.abs(change24h).toFixed(2)}% (24h)</span>`;
+}
+
 // M3: one shared formatter for base-unit amounts (SOL lamports, USDC/USDT
 // base units) — the token branch and the "received" line used raw division
 // or raw integers before.
@@ -56,19 +87,32 @@ async function loadConfig() {
 function pricingLine(l) {
   if (!l.pricing) return '';
   const pr = l.pricing;
-  return `<p>Priced at <strong>${esc(Number(pr.fiatAmount).toLocaleString('id-ID'))} ${esc(pr.currency)}</strong> · ${esc(pr.rateLabel)} · quoted ${esc(new Date(pr.quotedAt).toLocaleString())}${pr.mock ? ' · <span class="mock">MOCK rate (local test)</span>' : ''} <span class="attribution">Data by <a href="https://www.coingecko.com" target="_blank" rel="noopener">CoinGecko</a></span></p>`;
+  return `<p>Priced at <strong>${esc(Number(pr.fiatAmount).toLocaleString('id-ID'))} ${esc(pr.currency)}</strong> · ${esc(pr.rateLabel)}${changeChip(pr.change24h)} · quoted ${esc(new Date(pr.quotedAt).toLocaleString())}${pr.mock ? ' · <span class="mock">MOCK rate (local test)</span>' : ''} <span class="attribution">Data by <a href="https://www.coingecko.com" target="_blank" rel="noopener">CoinGecko</a></span></p>`;
+}
+
+function payPageUrl(id) {
+  return location.origin + location.pathname + '#/pay/' + id;
 }
 
 function linkCard(l) {
   const last = l.payments[l.payments.length - 1];
   const st = last ? `<span class="status ${esc(last.status)}">${esc(last.status)}</span>` : '<span class="status">unpaid</span>';
+  const url = payPageUrl(l.id);
   return `<div class="card">
-    <h3>${esc(l.label || 'Payment link')} — ${esc(l.amount)} ${esc(l.tokenSymbol)}</h3>
-    ${pricingLine(l)}
-    <p>Seller: <span class="mono">${esc(l.sellerWallet)}</span></p>
-    <p>Hops: ${l.hopCount} · deliver within ${l.arrivalMinutes} min · created ${esc(new Date(l.createdAt).toLocaleString())} ${st}</p>
-    <p><a href="#/pay/${esc(l.id)}">Open pay view →</a> &nbsp; ${copyBtn(location.origin + location.pathname + '#/pay/' + l.id)}</p>
-    ${last ? `<p>Transfer: <span class="mono">${esc(last.transferId)}</span></p>` : ''}
+    <div class="cardflex">
+      <div class="cardmain">
+        <h3>${esc(l.label || 'Payment link')} — ${esc(l.amount)} ${esc(l.tokenSymbol)}</h3>
+        ${pricingLine(l)}
+        <p>Seller: <span class="mono">${esc(l.sellerWallet)}</span></p>
+        <p>Hops: ${l.hopCount} · deliver within ${l.arrivalMinutes} min · created ${esc(new Date(l.createdAt).toLocaleString())} ${st}</p>
+        <p><a href="#/pay/${esc(l.id)}">Open pay view →</a> &nbsp; ${copyBtn(url)}</p>
+        ${last ? `<p>Transfer: <span class="mono">${esc(last.transferId)}</span></p>` : ''}
+      </div>
+      <figure class="qrbox">
+        <img class="qr" alt="QR code for this payment link" loading="lazy" src="${esc(API_BASE)}/api/qr?text=${encodeURIComponent(url)}">
+        <figcaption>Scan to pay</figcaption>
+      </figure>
+    </div>
   </div>`;
 }
 
@@ -81,6 +125,7 @@ async function showHome() {
   clearInterval(pollTimer);
   $('#view-home').hidden = false;
   $('#view-pay').hidden = true;
+  $('#view-receipt').hidden = true;
   await loadLinks().catch((e) => { $('#linksList').innerHTML = `<p class="msg err">${esc(e.message)}</p>`; });
 }
 
@@ -102,6 +147,7 @@ async function showPay(id) {
   const gen = ++payGen;
   $('#view-home').hidden = true;
   $('#view-pay').hidden = false;
+  $('#view-receipt').hidden = true;
   $('#payStep1').hidden = false;
   $('#payStep2').hidden = true;
   $('#payMsg').textContent = '';
@@ -183,13 +229,28 @@ function renderPayment(link, pay) {
   // L1: the payment window is derived from payBy − createdAt, not hard-coded —
   // a MultiHopper change to the window length must not silently lie.
   const windowMin = Math.max(1, Math.round((new Date(p.payBy) - new Date(pay.createdAt)) / 60000));
+  // Solana Pay URL: wallet apps prefill recipient + exact total (+ SPL mint
+  // for token payments). The QR encodes the same URL for scan-to-pay.
+  const totalHuman = formatBaseUnits(p.amount, dec);
+  const solanaPay = `solana:${p.address}?amount=${totalHuman}`
+    + (link.tokenMint ? `&spl-token=${link.tokenMint}` : '')
+    + `&label=${encodeURIComponent('HopperPay')}&message=${encodeURIComponent(link.label || 'HopperPay payment')}`;
   $('#payInstructions').innerHTML = `<div class="card">
-    <p>Send exactly <strong>${esc(amountHuman)}</strong> as ONE plain transfer to:</p>
-    <p class="mono">${esc(p.address)} ${copyBtn(p.address)}</p>
-    ${feeRows}
-    <p>Pay before: <strong>${esc(new Date(p.payBy).toLocaleString())}</strong> (${windowMin}-min window)</p>
-    <p>Received so far: ${esc(formatBaseUnits(p.received || '0', dec))} ${esc(token)} · Transfer ID: <span class="mono">${esc(pay.transferId)}</span></p>
-    <p class="hint">Send from the wallet you entered (${esc(pay.payerWallet)}). Any other sender, or a partial payment, is refunded automatically to that wallet — only the screening fee is kept on a refused screening.</p>
+    <div class="cardflex">
+      <div class="cardmain">
+        <p>Send exactly <strong>${esc(amountHuman)}</strong> as ONE plain transfer to:</p>
+        <p class="mono">${esc(p.address)} ${copyBtn(p.address)}</p>
+        ${feeRows}
+        <p>Pay before: <strong>${esc(new Date(p.payBy).toLocaleString())}</strong> (${windowMin}-min window)</p>
+        <p>Received so far: ${esc(formatBaseUnits(p.received || '0', dec))} ${esc(token)} · Transfer ID: <span class="mono">${esc(pay.transferId)}</span></p>
+        <p><a class="walletbtn" href="${esc(solanaPay)}">Open in wallet app</a></p>
+        <p class="hint">Send from the wallet you entered (${esc(pay.payerWallet)}). Any other sender, or a partial payment, is refunded automatically to that wallet — only the screening fee is kept on a refused screening.</p>
+      </div>
+      <figure class="qrbox">
+        <img class="qr" alt="Solana Pay QR code for the exact payment" src="${esc(API_BASE)}/api/qr?text=${encodeURIComponent(solanaPay)}">
+        <figcaption>Scan with a Solana wallet</figcaption>
+      </figure>
+    </div>
   </div>`;
   renderStatus(pay);
 }
@@ -274,14 +335,46 @@ function startPolling(id) {
 let currentQuote = null;
 let quoteTimer = null;
 let quoteDebounce = null;
+// 24h sparkline (CoinGecko market_chart via /api/market), cached client-side
+// per token/currency; hidden entirely if the fetch fails — never fake data.
+let spark = { key: '', svg: '' };
 
 function pricingMode() { return $('#pricingMode').value; }
+
+const AMOUNT_PLACEHOLDERS = {
+  IDR: 'e.g. 150.000', USD: 'e.g. 10', MYR: 'e.g. 50', SGD: 'e.g. 15',
+  PHP: 'e.g. 500', THB: 'e.g. 350', EUR: 'e.g. 10', TOKEN: 'e.g. 10.5',
+};
+
+async function loadSparkline(token, currency) {
+  const key = `${token}:${currency}`;
+  if (spark.key === key) return;
+  spark = { key, svg: '' };
+  try {
+    const { market } = await api(`/api/market?token=${encodeURIComponent(token)}&currency=${encodeURIComponent(currency.toLowerCase())}`);
+    if (spark.key !== key) return; // selection changed while fetching
+    const pts = market.points.map((p) => p[1]);
+    const min = Math.min(...pts); const max = Math.max(...pts);
+    const range = max - min || 1;
+    const w = 260; const h = 48; const pad = 3;
+    const coords = pts.map((v, i) => [
+      pad + (i / (pts.length - 1)) * (w - pad * 2),
+      h - pad - ((v - min) / range) * (h - pad * 2),
+    ]);
+    const line = coords.map((c) => c.map((n) => n.toFixed(1)).join(',')).join(' ');
+    const up = market.change24h >= 0;
+    spark.svg = `<svg class="spark" viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(token)} price, last 24 hours">`
+      + `<polyline points="${line}" fill="none" stroke="${up ? '#2e9e5b' : '#c0392b'}" stroke-width="2" stroke-linejoin="round"/></svg>`
+      + `<span class="hint">${esc(token)} last 24h${market.mock ? ' (MOCK)' : ''}</span>`;
+  } catch { spark.svg = ''; }
+  renderQuote();
+}
 
 function renderQuote() {
   const box = $('#quoteBox');
   const mode = pricingMode();
   $('#amountLabel').textContent = mode === 'TOKEN' ? 'Amount (token)' : `Price (${mode})`;
-  $('#amountInput').placeholder = mode === 'IDR' ? 'e.g. 150000' : mode === 'USD' ? 'e.g. 10' : 'e.g. 10.5';
+  $('#amountInput').placeholder = AMOUNT_PLACEHOLDERS[mode] || 'e.g. 10';
   if (mode === 'TOKEN') { box.innerHTML = ''; currentQuote = null; return; }
   if (!currentQuote) { box.innerHTML = '<span class="hint">Enter a price to see the live converted amount.</span>'; return; }
   if (currentQuote.error) {
@@ -295,9 +388,10 @@ function renderQuote() {
   box.innerHTML = `${q.mock ? '<span class="mock">⚠ MOCK rate — local test only, not live data.</span><br>' : ''}
     Customer pays <strong>${esc(q.tokenAmount)} ${esc(q.token)}</strong>
     for ${esc(Number(q.fiatAmount).toLocaleString('id-ID'))} ${esc(q.currency)}<br>
-    Rate: ${esc(q.rateLabel)} · quoted ${esc(new Date(q.quotedAt).toLocaleTimeString())} ·
+    Rate: ${esc(q.rateLabel)}${changeChip(q.change24h)} · quoted ${esc(new Date(q.quotedAt).toLocaleTimeString())} ·
     ${expired ? '<strong>quote expired</strong>' : `expires in ${secsLeft}s`}
     <button type="button" id="quoteRefresh">Refresh quote</button><br>
+    ${spark.key === `${q.token}:${q.currency}` && spark.svg ? `<span class="sparkwrap">${spark.svg}</span><br>` : ''}
     <span class="attribution">Data by <a href="https://www.coingecko.com" target="_blank" rel="noopener">CoinGecko</a></span>`;
   $('#quoteRefresh').addEventListener('click', refreshQuote);
 }
@@ -305,9 +399,11 @@ function renderQuote() {
 async function refreshQuote() {
   const mode = pricingMode();
   if (mode === 'TOKEN') { renderQuote(); return; }
-  const amount = $('#amountInput').value.trim();
+  const raw = $('#amountInput').value.trim();
+  const amount = parseFiatAmount(raw, mode);
   const token = $('#tokenSelect').value;
-  if (!amount || !(Number(amount) > 0) || !token) { currentQuote = null; renderQuote(); return; }
+  if (!raw || !(amount > 0) || !token) { currentQuote = null; renderQuote(); return; }
+  loadSparkline(token, mode);
   try {
     const { quote } = await api(`/api/quote?amount=${encodeURIComponent(amount)}&currency=${mode.toLowerCase()}&token=${encodeURIComponent(token)}`);
     currentQuote = quote;
@@ -327,8 +423,27 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#pricingMode').addEventListener('change', scheduleQuote);
   $('#amountInput').addEventListener('input', scheduleQuote);
   $('#tokenSelect').addEventListener('change', scheduleQuote);
+  // Remember the seller's own (public) wallet address between visits.
+  try {
+    const saved = localStorage.getItem('hopperpay.sellerWallet');
+    if (saved) $('#createForm').elements.sellerWallet.value = saved;
+  } catch { /* private mode */ }
   renderQuote();
 });
+
+// Live price ticker (CoinGecko via /api/prices, refreshed every 60s).
+// Hidden entirely on error — no rate is ever shown without live data.
+async function loadTicker() {
+  const el = $('#priceTicker');
+  try {
+    const board = await api('/api/prices?currency=idr');
+    el.innerHTML = board.prices
+      .filter((p) => p.token !== 'USDT')
+      .map((p) => `<span class="tick"><strong>${esc(p.token)}</strong> ${esc(p.rateLabel.replace(`1 ${p.token} = `, ''))}${changeChip(p.change24h)}</span>`)
+      .join('')
+      + `<span class="attribution">${board.mock ? 'MOCK rates · ' : ''}Data by <a href="https://www.coingecko.com" target="_blank" rel="noopener">CoinGecko</a></span>`;
+  } catch { el.innerHTML = ''; }
+}
 
 function route() {
   const h = location.hash || '#/';
@@ -351,14 +466,18 @@ $('#createForm').addEventListener('submit', async (e) => {
       if (!currentQuote || currentQuote.error) throw new Error('No live quote yet — check the quote box above before creating the link.');
       if (new Date(currentQuote.expiresAt) <= new Date()) throw new Error('Quote expired — refresh the quote and confirm the new amount.');
       payload.priceCurrency = mode;
-      payload.priceAmount = payload.amount;
+      payload.priceAmount = parseFiatAmount(payload.amount, mode);
       payload.quotedRate = currentQuote.rate;
       delete payload.amount; // server converts from the CoinGecko quote
     }
     const { link } = await api('/api/links', { method: 'POST', body: JSON.stringify(payload) });
     // L3: the created link is a real clickable link, not plain text.
-    msg.innerHTML = `Link created: <a href="#/pay/${esc(link.id)}">${esc(location.origin + location.pathname)}#/pay/${esc(link.id)}</a>`;
+    msg.innerHTML = `Link created: <a href="#/pay/${esc(link.id)}">${esc(payPageUrl(link.id))}</a>`;
+    // Keep the seller wallet filled for the next link (and remember it).
+    const sellerWallet = payload.sellerWallet;
     e.target.reset();
+    e.target.elements.sellerWallet.value = sellerWallet || '';
+    try { localStorage.setItem('hopperpay.sellerWallet', sellerWallet || ''); } catch { /* private mode */ }
     currentQuote = null; renderQuote();
     await loadLinks();
   } catch (err) { msg.textContent = err.message; msg.className = 'msg err'; }
@@ -387,3 +506,5 @@ window.addEventListener('hashchange', route);
 // M12: if /api/config fails, route() must still run — otherwise the link list
 // stays stuck on "Loading…" forever with no error shown.
 loadConfig().catch((e) => { $('#envBadge').textContent = 'Server unreachable: ' + e.message; $('#envBadge').className = 'badge bad'; }).finally(route);
+loadTicker();
+setInterval(loadTicker, 60_000);

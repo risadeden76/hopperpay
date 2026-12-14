@@ -2,9 +2,10 @@
   "dependencies": {
     "@solana/web3.js": "1.98.4",
     "bs58": "^6.0.0",
+    "qrcode": "^1.5.4",
     "tweetnacl": "^1.0.3"
   },
-  "description": "HopperPay \u2014 price in IDR/USD (CoinGecko), get paid in SOL/USDC, routed multi-hop via MultiHopper (Solana)",
+  "description": "HopperPay \u2014 price in your own currency (IDR/USD/MYR/SGD/PHP/THB/EUR via CoinGecko), get paid in SOL/USDC, routed multi-hop via MultiHopper (Solana)",
   "engines": {
     "node": ">=20"
   },

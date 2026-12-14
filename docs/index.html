@@ -3,7 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>HopperPay — stablecoin payment links, routed multi-hop</title>
+<title>HopperPay — price in rupiah, get paid in crypto</title>
+<meta name="description" content="Payment links priced in your own currency (IDR, USD, MYR, SGD, PHP, THB, EUR) with live CoinGecko rates, settled in SOL/USDC on Solana via MultiHopper.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🛵</text></svg>">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -11,6 +13,7 @@
   <h1>🛵 HopperPay</h1>
   <p class="sub">Price in rupiah, get paid in crypto. Payment links routed multi-hop through <a href="https://dev-docs.multihopper.com/" target="_blank" rel="noopener">MultiHopper</a> on Solana devnet.</p>
   <p id="envBadge" class="badge">checking environment…</p>
+  <div id="priceTicker" class="ticker" aria-live="polite"></div>
 </header>
 <main>
   <section id="view-home">
@@ -28,6 +31,11 @@
           <select id="pricingMode">
             <option value="IDR" selected>IDR (rupiah)</option>
             <option value="USD">USD</option>
+            <option value="MYR">MYR (ringgit)</option>
+            <option value="SGD">SGD</option>
+            <option value="PHP">PHP (peso)</option>
+            <option value="THB">THB (baht)</option>
+            <option value="EUR">EUR</option>
             <option value="TOKEN">Token amount directly</option>
           </select>
         </label>
