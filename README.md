@@ -6,6 +6,33 @@ A seller creates a payment link (amount, token, their Solana wallet, hop count, 
 
 Built for the [MultiHopper Build & Route Challenge](https://business.multihopper.com/build-and-route/) (Superteam Earn).
 
+**Pivot (14 Dec 2026): price in rupiah, get paid in crypto.** Merchants price a payment link in their own currency (IDR or USD); the customer pays the converted amount in SOL/USDC. The conversion rate is live CoinGecko data, quoted server-side with a 2-minute expiry, so a seller in Jakarta can invoice "Rp150.000" without doing crypto math and the payer sees exactly what token amount that is. Pricing directly in token still works.
+
+## How CoinGecko API is used
+
+CoinGecko data is core to the product, not decoration: it is what lets a merchant price in rupiah while being paid in crypto.
+
+- **Endpoint:** `GET /api/quote?amount=150000&currency=idr&token=SOL` on this server calls CoinGecko `GET https://api.coingecko.com/api/v3/simple/price?ids=solana&vs_currencies=idr&include_last_updated_at=true` (coin ids: `solana`, `usd-coin`, `tether`; currencies: `idr`, `usd`).
+- **Server-side only:** the key is read from `COINGECKO_API_KEY` and sent as the `x-cg-demo-api-key` header. It never reaches the browser.
+- **Caching & expiry:** each coin/currency rate is cached ~60s server-side; every quote carries `quotedAt` and a 2-minute `expiresAt`. The UI shows the converted amount, the rate (`1 SOL = … IDR`), and a live expiry countdown before the seller creates the link.
+- **Conversion:** token amount = fiat amount / rate, rounded **up** at 6 decimal places so the seller is never underpaid by rounding.
+- **No fabricated rates:** if the key is missing or CoinGecko fails, `/api/quote` returns a clear error and the UI shows no rate. `COINGECKO_MOCK=1` exists for local tests only, uses obviously round fake rates, and every response/UI surface is labelled MOCK.
+- **Link creation re-quotes server-side:** the client's displayed quote is never trusted. `POST /api/links` with `priceAmount` + `priceCurrency` fetches a fresh CoinGecko quote, uses its converted amount, stores the pricing snapshot (fiat amount, rate, quote time) on the link, and rejects with 409 if the rate moved >0.5% from what the seller saw.
+- **Attribution:** "Data by CoinGecko" (linked to coingecko.com) is shown wherever a rate appears — quote box, payment-link cards, pay view, and footer.
+
+## How Solana is used
+
+- Sellers and payers use Solana wallet addresses; the seller's address is the payment destination and the payer's is both payer and refund address.
+- Payments settle on Solana (devnet in this build; mainnet token mints are already branched in `server/index.mjs` — see [MAINNET.md](MAINNET.md)): SOL is native, USDC/USDT are SPL tokens (Circle devnet USDC mint on devnet).
+- Routing is via MultiHopper's v2 Solana transfer API: the payer sends **one plain Solana transfer** to the transfer's payment address for the exact total (amount + fees), MultiHopper routes it multi-hop to the seller, and the app polls transfer status to `delivered` and shows a receipt with a Solana Explorer link. No program calls or signing from the app; HopperPay never holds funds.
+- Address validation uses `@solana/web3.js` `PublicKey`; amounts are converted to base units (lamports / SPL base units) with integer math.
+
+## Built from 1 Dec onwards
+
+- HopperPay was built **10–11 Dec 2026** (payment links, MultiHopper v2 routing, devnet E2E delivery proof, live demo deploy).
+- The CoinGecko IDR/USD-pricing feature described above was added **14 Dec 2026** for the Superteam Earn "Long Tail: Consumer Apps with Coingecko Data" hackathon.
+- Everything in this repo was built from 1 Dec 2026 onwards.
+
 ## How it uses MultiHopper
 
 - **v2 flow (preferred):** `POST /api/v2/solana/transfers` → payer sends one plain transfer to `payment.address` for exactly `payment.amount` → poll `GET /api/v2/solana/transfers/{transferId}` until `delivered`. Nothing to sign, no program calls from the app.
@@ -31,6 +58,8 @@ npm install
 # Or set the key directly:
 export MULTIHOPPER_API_KEY=mh_test_...
 export MULTIHOPPER_BASE=https://devnet.multihopper.com   # default
+export COINGECKO_API_KEY=CG-...   # free Demo key, for IDR/USD pricing (see .env.example)
+# Local UI test without a key: COINGECKO_MOCK=1 npm start  (rates labelled MOCK)
 npm start   # http://localhost:3000
 ```
 
@@ -53,7 +82,8 @@ npm run e2e   # uses a pre-funded throwaway devnet wallet (the public RPC faucet
 
 ## Project layout
 
-- `server/` — Node.js HTTP server (no framework), MultiHopper client, JSON link store
+- `server/` — Node.js HTTP server (no framework), MultiHopper client, CoinGecko quote client (`coingecko.mjs`), JSON link store
+- `tests/` — quote conversion / error-path unit tests (`npm test`)
 - `public/` — vanilla-JS frontend (create link, pay view, live status, receipt)
 - `scripts/get-test-key.mjs` — devnet `mh_test_` key acquisition via the dashboard's SIWS flow
 - `scripts/e2e-test.mjs` — devnet end-to-end test

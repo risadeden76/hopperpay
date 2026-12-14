@@ -9,7 +9,7 @@
 <body>
 <header>
   <h1>🛵 HopperPay</h1>
-  <p class="sub">Stablecoin payment links, routed multi-hop through <a href="https://dev-docs.multihopper.com/" target="_blank" rel="noopener">MultiHopper</a> on Solana devnet.</p>
+  <p class="sub">Price in rupiah, get paid in crypto. Payment links routed multi-hop through <a href="https://dev-docs.multihopper.com/" target="_blank" rel="noopener">MultiHopper</a> on Solana devnet.</p>
   <p id="envBadge" class="badge">checking environment…</p>
 </header>
 <main>
@@ -24,13 +24,21 @@
         <input name="label" maxlength="120" placeholder="e.g. Invoice #42 — design work">
       </label>
       <div class="row">
-        <label>Token
+        <label>Price in
+          <select id="pricingMode">
+            <option value="IDR" selected>IDR (rupiah)</option>
+            <option value="USD">USD</option>
+            <option value="TOKEN">Token amount directly</option>
+          </select>
+        </label>
+        <label>Customer pays in
           <select name="token" id="tokenSelect"></select>
         </label>
-        <label>Amount
-          <input name="amount" required inputmode="decimal" placeholder="e.g. 10.5">
-        </label>
       </div>
+      <label><span id="amountLabel">Price (IDR)</span>
+        <input name="amount" id="amountInput" required inputmode="decimal" placeholder="e.g. 150000">
+      </label>
+      <div id="quoteBox" class="quote" aria-live="polite"></div>
       <div class="row">
         <label>Hops (1–10)
           <input name="hopCount" type="number" min="1" max="10" value="3" required>
@@ -75,7 +83,7 @@
   <section id="view-receipt" hidden></section>
 </main>
 <footer>
-  <p>HopperPay v0.1 — Solana devnet only. Test transfers only; nothing here is real money. MultiHopper fee 0.5%. <a href="https://github.com/risadeden76/hopperpay" target="_blank" rel="noopener">Source on GitHub</a>.</p>
+  <p>HopperPay — Solana devnet only. Fiat prices converted with live rates: Data by <a href="https://www.coingecko.com" target="_blank" rel="noopener">CoinGecko</a>. Test transfers only; nothing here is real money. MultiHopper fee 0.5%. <a href="https://github.com/risadeden76/hopperpay" target="_blank" rel="noopener">Source on GitHub</a>.</p>
 </footer>
 <script src="config.js"></script>
 <script src="app.js"></script>

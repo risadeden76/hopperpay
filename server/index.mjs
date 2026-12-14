@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { PublicKey } from '@solana/web3.js';
 import * as mh from './multihopper.mjs';
 import * as store from './store.mjs';
+import * as cg from './coingecko.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dirname, '..', 'public');
@@ -121,7 +122,7 @@ const server = http.createServer(async (req, res) => {
 
     // ---- API ----
     if (req.method === 'GET' && p === '/api/health') {
-      return send(res, 200, { ok: true, env: mh.envName, multihopper: mh.baseUrl, apiKeyConfigured: mh.keyConfigured() });
+      return send(res, 200, { ok: true, env: mh.envName, multihopper: mh.baseUrl, apiKeyConfigured: mh.keyConfigured(), coinGeckoConfigured: cg.keyConfigured(), coinGeckoMock: cg.mockMode() });
     }
     if (req.method === 'GET' && p === '/api/config') {
       return send(res, 200, {
@@ -131,7 +132,21 @@ const server = http.createServer(async (req, res) => {
         explorer: 'https://explorer.solana.com',
         tokens: Object.entries(TOKENS).map(([k, t]) => ({ id: k, symbol: t.symbol, decimals: t.decimals, label: t.label, unavailable: !!t.unavailable })),
         apiKeyConfigured: mh.keyConfigured(),
+        pricingCurrencies: cg.QUOTE_CURRENCIES.map((c) => c.toUpperCase()),
+        coinGeckoConfigured: cg.keyConfigured(),
+        coinGeckoMock: cg.mockMode(),
       });
+    }
+    // Fiat -> token quote from CoinGecko (server-side key, ~60s rate cache,
+    // 2-min quote expiry). Missing key / API failure => clear error, never a
+    // fabricated rate. COINGECKO_MOCK=1 is local-test-only and labelled mock.
+    if (req.method === 'GET' && p === '/api/quote') {
+      const quote = await cg.getQuote({
+        amount: url.searchParams.get('amount'),
+        currency: url.searchParams.get('currency'),
+        token: url.searchParams.get('token'),
+      });
+      return send(res, 200, { quote });
     }
     if (req.method === 'GET' && p === '/api/links') {
       return send(res, 200, { links: store.listLinks().map((l) => publicLink(l, true)) });
@@ -150,7 +165,28 @@ const server = http.createServer(async (req, res) => {
       const token = TOKENS[b.token];
       if (!token || token.unavailable) return send(res, 400, { error: 'Unsupported token for this environment' });
       if (!isValidAddress(b.sellerWallet)) return send(res, 400, { error: 'sellerWallet is not a valid Solana address' });
-      const amountRaw = toBaseUnits(String(b.amount ?? ''), token.decimals);
+      // Pricing: either directly in token (b.amount, original flow) or in the
+      // seller's own currency (b.priceAmount + b.priceCurrency IDR/USD).
+      // For fiat pricing the server re-quotes from CoinGecko itself — the
+      // client's displayed quote is never trusted — and rejects if the fresh
+      // rate moved >0.5% from what the seller saw, so they re-confirm.
+      let tokenAmount = String(b.amount ?? '');
+      let pricing = null;
+      if (b.priceCurrency) {
+        const quote = await cg.getQuote({ amount: b.priceAmount, currency: b.priceCurrency, token: b.token });
+        const seenRate = Number(b.quotedRate);
+        if (Number.isFinite(seenRate) && seenRate > 0 && Math.abs(quote.rate - seenRate) / seenRate > 0.005) {
+          return send(res, 409, { error: 'Rate moved since your quote — refresh the quote and confirm the new amount.', quote });
+        }
+        tokenAmount = quote.tokenAmount;
+        pricing = {
+          fiatAmount: quote.fiatAmount, currency: quote.currency,
+          rate: quote.rate, rateLabel: quote.rateLabel,
+          quotedAt: quote.quotedAt, expiresAt: quote.expiresAt,
+          mock: quote.mock, source: quote.source, attribution: quote.attribution,
+        };
+      }
+      const amountRaw = toBaseUnits(tokenAmount, token.decimals);
       if (!amountRaw) return send(res, 400, { error: 'amount must be a positive number within token decimals' });
       // B-5: sanity cap — a link for an absurd amount only fails later at MultiHopper.
       if (BigInt(amountRaw) > 10n ** 15n) return send(res, 400, { error: 'amount too large' });
@@ -176,7 +212,8 @@ const server = http.createServer(async (req, res) => {
         token: b.token,
         tokenSymbol: token.symbol,
         tokenMint: token.mint,
-        amount: String(b.amount),
+        amount: tokenAmount,
+        pricing,
         amountRaw,
         hopCount,
         arrivalMinutes,

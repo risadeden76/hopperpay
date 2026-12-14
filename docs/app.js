@@ -52,11 +52,19 @@ async function loadConfig() {
   sel.innerHTML = CONFIG.tokens.map((t) => `<option value="${esc(t.id)}" ${t.unavailable ? 'disabled' : ''}>${esc(t.label)}${t.unavailable ? ' (unavailable)' : ''}</option>`).join('');
 }
 
+// Fiat-pricing line for a link (merchant priced in IDR/USD, CoinGecko rate).
+function pricingLine(l) {
+  if (!l.pricing) return '';
+  const pr = l.pricing;
+  return `<p>Priced at <strong>${esc(Number(pr.fiatAmount).toLocaleString('id-ID'))} ${esc(pr.currency)}</strong> · ${esc(pr.rateLabel)} · quoted ${esc(new Date(pr.quotedAt).toLocaleString())}${pr.mock ? ' · <span class="mock">MOCK rate (local test)</span>' : ''} <span class="attribution">Data by <a href="https://www.coingecko.com" target="_blank" rel="noopener">CoinGecko</a></span></p>`;
+}
+
 function linkCard(l) {
   const last = l.payments[l.payments.length - 1];
   const st = last ? `<span class="status ${esc(last.status)}">${esc(last.status)}</span>` : '<span class="status">unpaid</span>';
   return `<div class="card">
     <h3>${esc(l.label || 'Payment link')} — ${esc(l.amount)} ${esc(l.tokenSymbol)}</h3>
+    ${pricingLine(l)}
     <p>Seller: <span class="mono">${esc(l.sellerWallet)}</span></p>
     <p>Hops: ${l.hopCount} · deliver within ${l.arrivalMinutes} min · created ${esc(new Date(l.createdAt).toLocaleString())} ${st}</p>
     <p><a href="#/pay/${esc(l.id)}">Open pay view →</a> &nbsp; ${copyBtn(location.origin + location.pathname + '#/pay/' + l.id)}</p>
@@ -111,6 +119,7 @@ async function showPay(id) {
   $('#payTitle').textContent = `Pay ${link.amount} ${link.tokenSymbol}${link.label ? ' — ' + link.label : ''}`;
   $('#payDetails').innerHTML = `<div class="card">
     <p>Amount: <strong>${esc(link.amount)} ${esc(link.tokenSymbol)}</strong> (MultiHopper fees on top, paid by you — the exact total is shown in step 2)</p>
+    ${pricingLine(link)}
     <p>To (seller): <span class="mono">${esc(link.sellerWallet)}</span></p>
     <p>Route: ${link.hopCount} hops · delivery within ${link.arrivalMinutes} minutes of payment</p>
     <p>Network: Solana ${esc(CONFIG.env)}</p>
@@ -258,6 +267,69 @@ function startPolling(id) {
   }, 5000);
 }
 
+// ---- Fiat pricing (CoinGecko) ----
+// Seller prices in IDR/USD; the server quotes the token amount from
+// CoinGecko. The quote expires in 2 minutes; creating a link re-quotes
+// server-side and rejects if the rate moved >0.5%.
+let currentQuote = null;
+let quoteTimer = null;
+let quoteDebounce = null;
+
+function pricingMode() { return $('#pricingMode').value; }
+
+function renderQuote() {
+  const box = $('#quoteBox');
+  const mode = pricingMode();
+  $('#amountLabel').textContent = mode === 'TOKEN' ? 'Amount (token)' : `Price (${mode})`;
+  $('#amountInput').placeholder = mode === 'IDR' ? 'e.g. 150000' : mode === 'USD' ? 'e.g. 10' : 'e.g. 10.5';
+  if (mode === 'TOKEN') { box.innerHTML = ''; currentQuote = null; return; }
+  if (!currentQuote) { box.innerHTML = '<span class="hint">Enter a price to see the live converted amount.</span>'; return; }
+  if (currentQuote.error) {
+    box.innerHTML = `<span class="msg err">${esc(currentQuote.error)}</span> <button type="button" id="quoteRefresh">Retry</button>`;
+    $('#quoteRefresh').addEventListener('click', refreshQuote);
+    return;
+  }
+  const q = currentQuote;
+  const secsLeft = Math.max(0, Math.round((new Date(q.expiresAt) - Date.now()) / 1000));
+  const expired = secsLeft <= 0;
+  box.innerHTML = `${q.mock ? '<span class="mock">⚠ MOCK rate — local test only, not live data.</span><br>' : ''}
+    Customer pays <strong>${esc(q.tokenAmount)} ${esc(q.token)}</strong>
+    for ${esc(Number(q.fiatAmount).toLocaleString('id-ID'))} ${esc(q.currency)}<br>
+    Rate: ${esc(q.rateLabel)} · quoted ${esc(new Date(q.quotedAt).toLocaleTimeString())} ·
+    ${expired ? '<strong>quote expired</strong>' : `expires in ${secsLeft}s`}
+    <button type="button" id="quoteRefresh">Refresh quote</button><br>
+    <span class="attribution">Data by <a href="https://www.coingecko.com" target="_blank" rel="noopener">CoinGecko</a></span>`;
+  $('#quoteRefresh').addEventListener('click', refreshQuote);
+}
+
+async function refreshQuote() {
+  const mode = pricingMode();
+  if (mode === 'TOKEN') { renderQuote(); return; }
+  const amount = $('#amountInput').value.trim();
+  const token = $('#tokenSelect').value;
+  if (!amount || !(Number(amount) > 0) || !token) { currentQuote = null; renderQuote(); return; }
+  try {
+    const { quote } = await api(`/api/quote?amount=${encodeURIComponent(amount)}&currency=${mode.toLowerCase()}&token=${encodeURIComponent(token)}`);
+    currentQuote = quote;
+  } catch (e) {
+    currentQuote = { error: e.message };
+  }
+  renderQuote();
+  clearInterval(quoteTimer);
+  quoteTimer = setInterval(renderQuote, 1000); // expiry countdown
+}
+
+function scheduleQuote() {
+  clearTimeout(quoteDebounce);
+  quoteDebounce = setTimeout(refreshQuote, 400);
+}
+document.addEventListener('DOMContentLoaded', () => {
+  $('#pricingMode').addEventListener('change', scheduleQuote);
+  $('#amountInput').addEventListener('input', scheduleQuote);
+  $('#tokenSelect').addEventListener('change', scheduleQuote);
+  renderQuote();
+});
+
 function route() {
   const h = location.hash || '#/';
   if (h.startsWith('#/pay/')) showPay(h.slice(6)).catch(() => {});
@@ -273,10 +345,21 @@ $('#createForm').addEventListener('submit', async (e) => {
   const btn = e.target.querySelector('button[type="submit"]');
   btn.disabled = true;
   try {
-    const { link } = await api('/api/links', { method: 'POST', body: JSON.stringify(Object.fromEntries(f)) });
+    const payload = Object.fromEntries(f);
+    const mode = pricingMode();
+    if (mode !== 'TOKEN') {
+      if (!currentQuote || currentQuote.error) throw new Error('No live quote yet — check the quote box above before creating the link.');
+      if (new Date(currentQuote.expiresAt) <= new Date()) throw new Error('Quote expired — refresh the quote and confirm the new amount.');
+      payload.priceCurrency = mode;
+      payload.priceAmount = payload.amount;
+      payload.quotedRate = currentQuote.rate;
+      delete payload.amount; // server converts from the CoinGecko quote
+    }
+    const { link } = await api('/api/links', { method: 'POST', body: JSON.stringify(payload) });
     // L3: the created link is a real clickable link, not plain text.
     msg.innerHTML = `Link created: <a href="#/pay/${esc(link.id)}">${esc(location.origin + location.pathname)}#/pay/${esc(link.id)}</a>`;
     e.target.reset();
+    currentQuote = null; renderQuote();
     await loadLinks();
   } catch (err) { msg.textContent = err.message; msg.className = 'msg err'; }
   finally { btn.disabled = false; }

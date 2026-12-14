@@ -25,3 +25,9 @@ button:disabled { opacity: .5; cursor: wait; }
 .copybtn { margin-left: 6px; padding: 2px 8px; font-size: 12px; }
 footer { margin-top: 40px; color: #888; font-size: 13px; }
 a { color: #0b5fff; }
+
+.quote { background:#f4f8ff; border:1px solid #c9dcff; border-radius:8px; padding:10px 12px; font-size:14px; min-height:1em; }
+.quote:empty { display:none; }
+.quote .mock { color:#b00020; font-weight:700; }
+.quote button { padding:4px 10px; font-size:13px; margin-left:8px; }
+.attribution { color:#666; font-size:12px; }
