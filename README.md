@@ -8,6 +8,26 @@ Built for the [MultiHopper Build & Route Challenge](https://business.multihopper
 
 **Pivot (14 Dec 2026): price in rupiah, get paid in crypto.** Merchants price a payment link in their own currency — IDR, USD, MYR, SGD, PHP, THB or EUR; the customer pays the converted amount in SOL/USDC. The conversion rate is live CoinGecko data, quoted server-side with a 2-minute expiry, so a seller in Jakarta can invoice "Rp150.000" without doing crypto math and the payer sees exactly what token amount that is. Pricing directly in token still works. The home page shows a live CoinGecko price ticker (SOL/USDC in IDR with 24h change), the quote box shows the token's 24h change and a 24h price sparkline, every payment link has a scan-to-pay QR code, and the pay view offers a Solana Pay QR / "Open in wallet app" deep link with the exact total prefilled.
 
+## Screenshots
+
+Captured from the live devnet app. The seller address shown is a throwaway demo address.
+
+**Home — live CoinGecko ticker and payment-link form**
+
+![HopperPay home with live SOL and USDC prices in IDR and the create-payment-link form](screenshots/01-home-live-ticker.png)
+
+**IDR pricing — live quote, 24h change, sparkline and expiry countdown**
+
+![HopperPay quote converting Rp150.000 to SOL with live CoinGecko rate, 24h change, sparkline, expiry countdown and attribution](screenshots/02-idr-live-quote.png)
+
+**Payment link — priced in IDR with scan-to-pay QR code**
+
+![HopperPay payment-link card priced at Rp150.000 with converted SOL amount and scan-to-pay QR code](screenshots/03-payment-link-qr.png)
+
+**Pay view — exact converted amount and pricing snapshot**
+
+![HopperPay pay view showing the converted SOL amount, IDR pricing snapshot, seller address and Solana devnet route](screenshots/04-pay-view.png)
+
 ## How CoinGecko API is used
 
 CoinGecko data is core to the product, not decoration: it is what lets a merchant price in rupiah while being paid in crypto.
